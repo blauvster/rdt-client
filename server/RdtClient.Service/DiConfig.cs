@@ -51,6 +51,7 @@ public static class DiConfig
         services.AddScoped<HighwayDebridClient>();
 
         services.AddSingleton<IDownloadableFileFilter, DownloadableFileFilter>();
+        services.AddSingleton<IArrInterlock, ArrInterlock>();
         services.AddSingleton<ITrackerListGrabber, TrackerListGrabber>();
         services.AddSingleton<IEnricher, Enricher>();
 

@@ -19,7 +19,8 @@ public class TorrentRunner(
     IHttpClientFactory httpClientFactory,
     IRateLimitCoordinator coordinator,
     ISettings settings,
-    ITorrentRunnerState runnerState)
+    ITorrentRunnerState runnerState,
+    IArrInterlock arrInterlock)
 {
     public static readonly ITorrentRunnerState SharedState = new TorrentRunnerState();
 
@@ -51,6 +52,10 @@ public class TorrentRunner(
             settingsCopy.Provider.ApiKey = "*****";
             settingsCopy.DownloadClient.Aria2cSecret = "*****";
             settingsCopy.DownloadClient.DownloadStationPassword = "*****";
+            settingsCopy.Arr.SonarrApiKey = "*****";
+            settingsCopy.Arr.RadarrApiKey = "*****";
+            settingsCopy.Arr.LidarrApiKey = "*****";
+            settingsCopy.Arr.ReadarrApiKey = "*****";
 
             Log(JsonSerializer.Serialize(settingsCopy));
         }
@@ -403,6 +408,10 @@ public class TorrentRunner(
 
                         break;
                     }
+                    catch (Exception ex) when (ArrInterlock.IsInfringingFile(ex))
+                    {
+                        await RejectTorrent(torrent, $"Rejected: provider refused an infringing file ({ex.Message})");
+                    }
                     catch (Exception ex)
                     {
                         await torrents.UpdateComplete(torrent.TorrentId, $"Could not add to provider: {ex.Message}", DateTimeOffset.Now, true);
@@ -530,6 +539,14 @@ public class TorrentRunner(
                     }
                     catch (Exception ex)
                     {
+                        if (ArrInterlock.IsInfringingFile(ex))
+                        {
+                            // The provider refuses this file for copyright reasons, retrying will never work.
+                            await RejectTorrent(torrent, $"Rejected: provider refused an infringing file ({ex.Message})");
+
+                            return;
+                        }
+
                         logger.LogError(ex, "Cannot unrestrict link: {ex.Message}", ex.Message);
 
                         if (download.RetryCount < torrent.DownloadRetryAttempts)
@@ -708,6 +725,11 @@ public class TorrentRunner(
                     torrent.FilesSelected == null &&
                     torrent.Downloads.Count == 0)
                 {
+                    if (await RejectIfUnwantedFiles(torrent))
+                    {
+                        continue;
+                    }
+
                     Log($"Selecting files", torrent);
 
                     var filesSelected = await torrents.SelectFiles(torrent.TorrentId);
@@ -839,6 +861,47 @@ public class TorrentRunner(
         }
 
         logger.LogDebug(message);
+    }
+
+    /// <summary>
+    ///     When the torrent contains a file that matches the configured reject regex, the torrent is marked as failed and
+    ///     the arr services are asked to blocklist the release and search for another. Returns true when it was rejected.
+    /// </summary>
+    private async Task<Boolean> RejectIfUnwantedFiles(Torrent torrent)
+    {
+        var current = await torrents.GetById(torrent.TorrentId) ?? torrent;
+        var rejectedFile = arrInterlock.FindRejectedFile(current);
+
+        if (rejectedFile == null)
+        {
+            return false;
+        }
+
+        await RejectTorrent(torrent, $"Rejected: contains unwanted file {rejectedFile}");
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Marks the torrent as failed, asks the arr services to blocklist the release and search for another, and removes
+    ///     the torrent from this client and the debrid provider.
+    /// </summary>
+    private async Task RejectTorrent(Torrent torrent, String reason)
+    {
+        Log(reason, torrent);
+
+        // Mark as failed first, so an arr service that polls this client sees the error and handles it as a failed download.
+        await torrents.UpdateComplete(torrent.TorrentId, reason, DateTimeOffset.UtcNow, true);
+
+        if (await arrInterlock.BlocklistAndResearch(torrent.Hash))
+        {
+            // The arr service has blocklisted the release and searches for a replacement, nothing is left to report to it.
+            await torrents.Delete(torrent.TorrentId, true, true, false);
+        }
+        else
+        {
+            Log("No arr service handled the rejected torrent, leaving it in the error state for the arr failed download handling", torrent);
+        }
     }
 
     private void LogError(String message, Download? download, Torrent? torrent)

@@ -68,7 +68,8 @@ public class TorrentRunnerTest
                                               Mock.Of<IHttpClientFactory>(),
                                               new RateLimitCoordinator(),
                                               testSettings,
-                                              runnerState);
+                                              runnerState,
+                                              Mock.Of<IArrInterlock>());
 
         await torrentRunner.Tick();
 

@@ -20,6 +20,10 @@ public class DbSettings
     [Description("")]
     public DbSettingsProvider Provider { get; set; } = new();
 
+    [DisplayName("Arr Interlock")]
+    [Description("Reject torrents that contain unwanted files, and tell Sonarr, Radarr, Lidarr or Readarr/Chaptarr to blocklist the release and search for another one.")]
+    public DbSettingsArr Arr { get; set; } = new();
+
     [DisplayName("qBittorrent / *darr")]
     [Description("The following settings only apply when a torrent gets added through the qbittorrent API, usually Radarr or Sonarr.")]
     public DbSettingsIntegrations Integrations { get; set; } = new();
@@ -91,6 +95,45 @@ Supports the following parameters:
     [DisplayName("Disable update notifications")]
     [Description("Ignore update notifications. You will still be notified if the version you are running has a security vulnerability.")]
     public Boolean DisableUpdateNotifications { get; set; } = false;
+}
+
+public class DbSettingsArr
+{
+    [DisplayName("Reject torrents containing files matching")]
+    [Description("Regular expression matched against every file path in a torrent. When any file matches, the torrent is rejected before anything is downloaded, for example (?i)\\.(exe|scr|bat|msi|cmd)$. Leave empty to disable.")]
+    public String? RejectFileRegex { get; set; } = null;
+
+    [DisplayName("Sonarr URL")]
+    [Description("Base URL of Sonarr, for example http://localhost:8989. Leave empty to disable.")]
+    public String? SonarrUrl { get; set; } = null;
+
+    [DisplayName("Sonarr API key")]
+    [Description("")]
+    public String? SonarrApiKey { get; set; } = null;
+
+    [DisplayName("Radarr URL")]
+    [Description("Base URL of Radarr, for example http://localhost:7878. Leave empty to disable.")]
+    public String? RadarrUrl { get; set; } = null;
+
+    [DisplayName("Radarr API key")]
+    [Description("")]
+    public String? RadarrApiKey { get; set; } = null;
+
+    [DisplayName("Lidarr URL")]
+    [Description("Base URL of Lidarr, for example http://localhost:8686. Leave empty to disable.")]
+    public String? LidarrUrl { get; set; } = null;
+
+    [DisplayName("Lidarr API key")]
+    [Description("")]
+    public String? LidarrApiKey { get; set; } = null;
+
+    [DisplayName("Readarr / Chaptarr URL")]
+    [Description("Base URL of Readarr or Chaptarr, for example http://localhost:8789. Leave empty to disable.")]
+    public String? ReadarrUrl { get; set; } = null;
+
+    [DisplayName("Readarr / Chaptarr API key")]
+    [Description("")]
+    public String? ReadarrApiKey { get; set; } = null;
 }
 
 public class DbSettingsDownloadClient
