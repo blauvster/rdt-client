@@ -13,6 +13,21 @@ public class UpdateChecker(ILogger<UpdateChecker> logger, IHttpClientFactory htt
 
     public static Boolean? IsInsecure { get; private set; }
 
+    /// <summary>
+    ///     True when <paramref name="latest" /> is a higher version than <paramref name="current" />. Versions look like
+    ///     "v2.0.144". When either cannot be parsed, any difference counts as newer.
+    /// </summary>
+    public static Boolean IsNewer(String? latest, String? current)
+    {
+        if (!Version.TryParse(latest?.TrimStart('v', 'V'), out var latestVersion) ||
+            !Version.TryParse(current?.TrimStart('v', 'V'), out var currentVersion))
+        {
+            return latest != current;
+        }
+
+        return latestVersion > currentVersion;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!Startup.Ready)
@@ -48,12 +63,14 @@ public class UpdateChecker(ILogger<UpdateChecker> logger, IHttpClientFactory htt
                     return;
                 }
 
-                if (latestRelease != CurrentVersion)
+                if (IsNewer(latestRelease, CurrentVersion))
                 {
                     logger.LogInformation("New version found on GitHub: {latestRelease}", latestRelease);
                 }
 
-                LatestVersion = latestRelease;
+                // The web UI shows an update notice whenever LatestVersion differs from CurrentVersion, so only report a
+                // version that is actually newer. A fork or local build that is equal to or ahead of upstream stays quiet.
+                LatestVersion = IsNewer(latestRelease, CurrentVersion) ? latestRelease : CurrentVersion;
 
                 var gitHubSecurityAdvisories = await GitHubRequest<List<GitHubSecurityAdvisoriesResponse>>("/repos/rogerfar/rdt-client/security-advisories", stoppingToken);
 
