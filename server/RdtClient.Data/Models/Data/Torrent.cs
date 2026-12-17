@@ -8,6 +8,11 @@ namespace RdtClient.Data.Models.Data;
 
 public class Torrent
 {
+    /// <summary>
+    ///     Start of the error text of a torrent that was rejected by the arr interlock.
+    /// </summary>
+    public const String RejectedPrefix = "Rejected: ";
+
     private IList<DebridClientFile> _filesCache = [];
     private Boolean _filesCacheInitialized;
     private String? _rdFiles;

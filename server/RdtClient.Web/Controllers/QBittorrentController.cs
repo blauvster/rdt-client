@@ -689,6 +689,14 @@ public class QBittorrentController(ILogger<QBittorrentController> logger, QBitto
                 throw new($"Failed to add torrent: Not Found");
             }
 
+            // A torrent rejected by the arr interlock is reported as added, so the arr service tracks it in its queue and
+            // can blocklist the release and search for another. Reporting a failed add would leave the arr service with
+            // nothing to blocklist, and it would try the same release again on its next search.
+            if (torrent.Error != null && torrent.Error.StartsWith(Torrent.RejectedPrefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
             if (torrent.RdStatus == TorrentStatus.Error || torrent.Error != null)
             {
                 return false;

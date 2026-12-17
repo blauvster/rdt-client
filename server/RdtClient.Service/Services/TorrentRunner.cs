@@ -24,6 +24,14 @@ public class TorrentRunner(
 {
     public static readonly ITorrentRunnerState SharedState = new TorrentRunnerState();
 
+    private const String REJECTED_PREFIX = Torrent.RejectedPrefix;
+
+    // How often, and for how long, to keep asking the arr services to blocklist a rejected torrent. The arr service only
+    // learns about a grab when it next polls this client, which can be after the provider already refused the torrent.
+    private static readonly TimeSpan RejectedRetryInterval = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RejectedRetryWindow = TimeSpan.FromMinutes(10);
+    private static readonly ConcurrentDictionary<Guid, DateTimeOffset> RejectedLastAttempt = new();
+
     private DateTimeOffset? _lastNextAllowedAt;
 
     public static ConcurrentDictionary<Guid, DownloadClient> ActiveDownloadClients => SharedState.ActiveDownloadClients;
@@ -410,7 +418,7 @@ public class TorrentRunner(
                     }
                     catch (Exception ex) when (ArrInterlock.IsInfringingFile(ex))
                     {
-                        await RejectTorrent(torrent, $"Rejected: provider refused an infringing file ({ex.Message})");
+                        await RejectTorrent(torrent, $"{REJECTED_PREFIX}provider refused an infringing file ({ex.Message})");
                     }
                     catch (Exception ex)
                     {
@@ -420,6 +428,10 @@ public class TorrentRunner(
                 }
             }
         }
+
+        allTorrents = await torrents.Get();
+
+        await RetryRejectedTorrents(allTorrents);
 
         allTorrents = await torrents.Get();
 
@@ -542,7 +554,7 @@ public class TorrentRunner(
                         if (ArrInterlock.IsInfringingFile(ex))
                         {
                             // The provider refuses this file for copyright reasons, retrying will never work.
-                            await RejectTorrent(torrent, $"Rejected: provider refused an infringing file ({ex.Message})");
+                            await RejectTorrent(torrent, $"{REJECTED_PREFIX}provider refused an infringing file ({ex.Message})");
 
                             return;
                         }
@@ -877,7 +889,7 @@ public class TorrentRunner(
             return false;
         }
 
-        await RejectTorrent(torrent, $"Rejected: contains unwanted file {rejectedFile}");
+        await RejectTorrent(torrent, $"{REJECTED_PREFIX}contains unwanted file {rejectedFile}");
 
         return true;
     }
@@ -893,14 +905,61 @@ public class TorrentRunner(
         // Mark as failed first, so an arr service that polls this client sees the error and handles it as a failed download.
         await torrents.UpdateComplete(torrent.TorrentId, reason, DateTimeOffset.UtcNow, true);
 
+        RejectedLastAttempt[torrent.TorrentId] = DateTimeOffset.UtcNow;
+
         if (await arrInterlock.BlocklistAndResearch(torrent.Hash))
         {
             // The arr service has blocklisted the release and searches for a replacement, nothing is left to report to it.
+            RejectedLastAttempt.TryRemove(torrent.TorrentId, out _);
             await torrents.Delete(torrent.TorrentId, true, true, false);
         }
         else
         {
-            Log("No arr service handled the rejected torrent, leaving it in the error state for the arr failed download handling", torrent);
+            Log("No arr service handled the rejected torrent yet, it is kept in the error state and retried", torrent);
+        }
+    }
+
+    /// <summary>
+    ///     Retries the arr blocklist step for torrents that were rejected before the arr service had them in its queue.
+    /// </summary>
+    private async Task RetryRejectedTorrents(IEnumerable<Torrent> allTorrents)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var torrent in allTorrents.Where(m => m.Error != null && m.Error.StartsWith(REJECTED_PREFIX, StringComparison.Ordinal) && m.Completed != null))
+        {
+            if (now - torrent.Completed > RejectedRetryWindow)
+            {
+                // No arr service tracked this torrent in time, so there is nothing to blocklist. Remove the leftover.
+                Log("No arr service tracked the rejected torrent, removing it", torrent);
+
+                RejectedLastAttempt.TryRemove(torrent.TorrentId, out _);
+                await torrents.Delete(torrent.TorrentId, true, true, false);
+
+                continue;
+            }
+
+            if (RejectedLastAttempt.TryGetValue(torrent.TorrentId, out var last) && now - last < RejectedRetryInterval)
+            {
+                continue;
+            }
+
+            RejectedLastAttempt[torrent.TorrentId] = now;
+
+            try
+            {
+                if (await arrInterlock.BlocklistAndResearch(torrent.Hash))
+                {
+                    Log("Arr service blocklisted the rejected torrent on retry, removing it", torrent);
+
+                    RejectedLastAttempt.TryRemove(torrent.TorrentId, out _);
+                    await torrents.Delete(torrent.TorrentId, true, true, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not retry blocklisting rejected torrent {torrentId}", torrent.TorrentId);
+            }
         }
     }
 
